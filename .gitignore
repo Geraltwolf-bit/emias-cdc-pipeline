@@ -14,4 +14,6 @@ target/
 Thumbs.db
 
 # Logs
-*.log
+*.logtarget/
+dependency-reduced-pom.xml
+target/
