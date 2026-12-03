@@ -1,0 +1,74 @@
+name: Build and Deploy Flink Job
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: maven
+      
+      - name: Build with Maven
+        run: mvn clean package
+      
+      - name: Run tests
+        run: mvn test
+      
+      - name: Upload JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: flink-job-jar
+          path: target/cdc-pipeline-1.0.0.jar
+          retention-days: 7
+
+  deploy:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    
+    steps:
+      - name: Download JAR artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: flink-job-jar
+      
+      - name: Deploy to Flink (via REST API)
+        env:
+          FLINK_HOST: ${{ secrets.FLINK_HOST }}
+        run: |
+          echo "Uploading JAR to Flink cluster..."
+          
+          # Upload the JAR
+          UPLOAD_RESPONSE=$(curl -s -X POST "http://${FLINK_HOST}:8082/jars/upload" \
+            -H "Expect: 100-continue" \
+            -F "jarfile=@cdc-pipeline-1.0.0.jar")
+          
+          echo "Upload response: $UPLOAD_RESPONSE"
+          
+          # Extract JAR ID
+          JAR_ID=$(echo $UPLOAD_RESPONSE | jq -r '.filename' | sed 's/.*\///' | sed 's/.jar//')
+          echo "JAR ID: $JAR_ID"
+          
+          # Submit the job
+          curl -X POST "http://${FLINK_HOST}:8082/jars/$JAR_ID/run" \
+            -H "Content-Type: application/json" \
+            -d '{
+              "entryClass": "com.healthcare.flink.CdcPipelineJob",
+              "parallelism": 2,
+              "programArgs": ""
+            }'
+          
+          echo "✓ Job submitted successfully"
